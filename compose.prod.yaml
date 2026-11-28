@@ -1,0 +1,51 @@
+# Production EC2 stack — NO source builds! Pulls immutable, version-tagged images from Amazon ECR.
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-opsboard}
+      POSTGRES_USER: ${POSTGRES_USER:-opsuser}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env}
+    volumes:
+      - db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-opsuser} -d ${POSTGRES_DB:-opsboard}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - app-network
+
+  api:
+    image: ${ECR_REGISTRY:?ECR_REGISTRY must be set in .env}/${ECR_API_REPO:-cetc-opsboard-api}:${IMAGE_TAG:?IMAGE_TAG is required}
+    restart: unless-stopped
+    environment:
+      APP_VERSION: ${IMAGE_TAG}
+      DATABASE_HOST: db
+      DATABASE_PORT: "5432"
+      DATABASE_NAME: ${POSTGRES_DB:-opsboard}
+      DATABASE_USER: ${POSTGRES_USER:-opsuser}
+      DATABASE_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env}
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - app-network
+
+  frontend:
+    image: ${ECR_REGISTRY:?ECR_REGISTRY must be set in .env}/${ECR_FRONTEND_REPO:-cetc-opsboard-frontend}:${IMAGE_TAG:?IMAGE_TAG is required}
+    restart: unless-stopped
+    ports:
+      - "80:80"
+    depends_on:
+      - api
+    networks:
+      - app-network
+
+volumes:
+  db_data:
+
+networks:
+  app-network:
+    driver: bridge

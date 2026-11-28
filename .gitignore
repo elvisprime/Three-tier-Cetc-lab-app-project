@@ -1,0 +1,21 @@
+# Secrets & local environment
+.env
+*.pem
+*.key
+
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+venv/
+
+# Build artifacts
+dist/
+*.tar.gz
+*.sha256
+
+# OS / Editor
+.DS_Store
+.vscode/
+.idea/
