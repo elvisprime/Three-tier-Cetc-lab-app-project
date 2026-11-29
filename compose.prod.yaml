@@ -1,4 +1,7 @@
 # Production EC2 stack — NO source builds! Pulls immutable, version-tagged images from Amazon ECR.
+# Two-network isolation:
+#   - public-net:   frontend (Nginx, port 80 behind AWS ALB) <-> api (Flask)
+#   - internal-net: api (Flask) <-> db (PostgreSQL) ONLY (internal: true, no external routing)
 services:
   db:
     image: postgres:16-alpine
@@ -15,7 +18,7 @@ services:
       timeout: 3s
       retries: 10
     networks:
-      - app-network
+      - internal-net
 
   api:
     image: ${ECR_REGISTRY:?ECR_REGISTRY must be set in .env}/${ECR_API_REPO:-cetc-opsboard-api}:${IMAGE_TAG:?IMAGE_TAG is required}
@@ -31,7 +34,8 @@ services:
       db:
         condition: service_healthy
     networks:
-      - app-network
+      - public-net
+      - internal-net
 
   frontend:
     image: ${ECR_REGISTRY:?ECR_REGISTRY must be set in .env}/${ECR_FRONTEND_REPO:-cetc-opsboard-frontend}:${IMAGE_TAG:?IMAGE_TAG is required}
@@ -41,11 +45,14 @@ services:
     depends_on:
       - api
     networks:
-      - app-network
+      - public-net
 
 volumes:
   db_data:
 
 networks:
-  app-network:
+  public-net:
     driver: bridge
+  internal-net:
+    driver: bridge
+    internal: true

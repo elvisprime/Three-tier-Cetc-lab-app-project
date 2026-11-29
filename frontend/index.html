@@ -3,67 +3,10 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>CETC OpsBoard — Service & Incident Tracker</title>
-  <link rel="stylesheet" href="style.css" />
+  <title>CETC OpsBoard — Service &amp; Incident Tracker</title>
 </head>
 <body>
-  <header class="topbar">
-    <div class="container topbar-inner">
-      <div>
-        <h1>CETC OpsBoard</h1>
-        <p class="subtitle">DevOps Zero to Hero — Containerised Fullstack Capstone</p>
-      </div>
-      <div class="status-badges">
-        <span id="api-status" class="badge badge-pending">API: checking...</span>
-        <span id="db-status" class="badge badge-pending">DB: checking...</span>
-        <span id="app-version" class="badge badge-neutral">v-</span>
-      </div>
-    </div>
-  </header>
-
-  <main class="container">
-    <section class="card">
-      <h2>Log New Incident</h2>
-      <form id="incident-form" class="incident-form">
-        <div class="field">
-          <label for="title">Incident Title</label>
-          <input id="title" name="title" type="text" placeholder="e.g. Checkout API returning HTTP 502" required />
-        </div>
-        <div class="field">
-          <label for="service">Affected Service</label>
-          <input id="service" name="service" type="text" placeholder="e.g. payments-api" required />
-        </div>
-        <div class="field">
-          <label for="severity">Severity</label>
-          <select id="severity" name="severity">
-            <option value="low">Low</option>
-            <option value="medium" selected>Medium</option>
-            <option value="high">High</option>
-            <option value="critical">Critical</option>
-          </select>
-        </div>
-        <div class="field field-action">
-          <button type="submit" class="btn btn-primary">Log Incident</button>
-        </div>
-      </form>
-      <p id="form-error" class="error-text" hidden></p>
-    </section>
-
-    <section class="card">
-      <div class="section-header">
-        <h2>Active &amp; Recent Incidents</h2>
-        <button id="refresh-btn" class="btn btn-secondary" type="button">Refresh</button>
-      </div>
-      <div id="incidents-list" class="incidents-list">
-        <p class="muted">Loading incidents...</p>
-      </div>
-    </section>
-  </main>
-
-  <footer class="footer container">
-    <p>Nginx (Port 80) &rarr; Flask API (Port 5000) &rarr; PostgreSQL 16 (Port 5432, Private Bridge Network)</p>
-  </footer>
-
-  <script src="app.js"></script>
+  <div id="root"></div>
+  <script type="module" src="/src/main.jsx"></script>
 </body>
 </html>

@@ -1,48 +1,22 @@
-# Guide 3 — Production Deployment on EC2 (Pull from Amazon ECR)
+# Guide 3 — Production Deployment on EC2 (SSH, ECR & ALB)
 
-In this guide, you will trigger the CI/CD pipeline to publish immutable Docker images to **Amazon ECR**, then deploy those exact images to your **EC2 instance** using `compose.prod.yaml` — with **zero source code and zero builds on the production server**.
+In this guide, you will trigger GitHub Actions to publish immutable images to **Amazon ECR**, copy only the runtime files to EC2 via `scp`, SSH in from your restricted IP, pull and run the stack with `compose.prod.yaml`, verify that direct internet HTTP access to EC2 is **blocked**, and access the live app through the **Application Load Balancer (ALB)**.
 
 ---
 
 ## Step 1 — Trigger the CI/CD Pipeline to Publish to ECR
 
 1. Push your `main` branch (or merge a Pull Request into `main`) on GitHub.
-2. Open the **Actions** tab in your GitHub repository and watch **CETC OpsBoard CI/CD**:
-   - Job 1 (**Test & Validate Containers**) runs `pytest` and validates the Dockerfiles.
-   - Job 2 (**Build Once & Push to Amazon ECR**) builds both images once, tags them with the 7-character Git commit SHA (e.g., `a1b2c3d`), and pushes them to `cetc-opsboard-api` and `cetc-opsboard-frontend`.
-3. Click on the completed workflow run and read the **Build & ECR Publish Summary** at the bottom.
-4. **Copy the Immutable Image Tag** (e.g., `a1b2c3d`) — you will deploy this exact tag on EC2.
+2. Open the **Actions** tab and verify both jobs pass:
+   - **Test & Validate Containers** (`pytest`, `compose.yaml` validation, Docker build check)
+   - **Build Once & Push to Amazon ECR** (builds once, tags with 7-char Git commit SHA, pushes to ECR)
+3. Open the workflow run summary and copy your 7-character **Immutable Image Tag** (e.g., `a1b2c3d`).
 
 ---
 
-## Step 2 — Verify EC2 Bootstrap & IAM Role Identity
+## Step 2 — Copy ONLY Runtime Files to EC2 via `scp` (No Source Code!)
 
-1. SSH into your EC2 instance from your laptop:
-   ```bash
-   ssh -i ~/Downloads/cetc-opsboard-key.pem ubuntu@<EC2_PUBLIC_IP>
-   ```
-
-2. Verify User Data finished installing Docker, Docker Compose, and AWS CLI:
-   ```bash
-   docker --version
-   docker compose version
-   aws --version
-   ```
-   *(If `docker` is not ready yet, wait 30 seconds and check `tail -n 30 /var/log/cloud-init-output.log`.)*
-
-3. Verify the EC2 **IAM Role (Instance Profile)** is active (notice you never ran `aws configure`!):
-   ```bash
-   aws sts get-caller-identity
-   ```
-   Confirm the ARN contains `assumed-role/cetc-opsboard-ec2-ecr-role/...`.
-
-4. Exit SSH for a moment (`exit`) so we can copy only the runtime deployment files from your laptop.
-
----
-
-## Step 3 — Copy ONLY Runtime Files to EC2 (No Source Code!)
-
-From your **local laptop** inside the `cetc-lab-project` directory, copy `compose.prod.yaml`, `.env.example`, `deploy-ec2.sh`, and `smoke-test.sh` to `/opt/opsboard` on EC2:
+From your **local laptop** inside `cetc-lab-project`:
 
 ```bash
 scp -i ~/Downloads/cetc-opsboard-key.pem \
@@ -52,101 +26,100 @@ scp -i ~/Downloads/cetc-opsboard-key.pem \
   scripts/smoke-test.sh \
   ubuntu@<EC2_PUBLIC_IP>:/opt/opsboard/
 ```
+*(If `/opt/opsboard` doesn't exist yet, wait 30 seconds for User Data to finish and retry `scp`.)*
 
 ---
 
-## Step 4 — Configure `.env` and Deploy from Amazon ECR
+## Step 3 — SSH Into EC2 (Allowed From Your IP Only) & Deploy From ECR
 
-1. SSH back into your EC2 instance:
+1. Connect via SSH:
    ```bash
    ssh -i ~/Downloads/cetc-opsboard-key.pem ubuntu@<EC2_PUBLIC_IP>
    cd /opt/opsboard
    chmod +x deploy-ec2.sh smoke-test.sh
    ```
 
-2. Create your production `.env` file:
+2. Verify Docker, Docker Compose, and the EC2 IAM Role (no `aws configure` needed!):
+   ```bash
+   docker --version
+   docker compose version
+   aws sts get-caller-identity
+   ```
+   Confirm the ARN contains `assumed-role/cetc-opsboard-ec2-ecr-role/...`.
+
+3. Create and lock down `.env`:
    ```bash
    cp .env.example .env
    nano .env
    ```
-   Update the values with:
-   - `POSTGRES_PASSWORD=` a strong password (never use the default!)
-   - `AWS_REGION=` your working region (e.g., `us-east-1`)
-   - `ECR_REGISTRY=` your ECR registry URI (e.g., `123456789012.dkr.ecr.us-east-1.amazonaws.com`)
-
-   Lock down `.env` file permissions:
+   Fill in `POSTGRES_PASSWORD` (strong password), `AWS_REGION`, and `ECR_REGISTRY`, save, then run:
    ```bash
    chmod 600 .env
    ```
 
-3. **Deploy your immutable image tag from ECR:**
+4. **Deploy your immutable image tag from Amazon ECR:**
    ```bash
-   ./deploy-ec2.sh <IMAGE_TAG>
+   ./deploy-ec2.sh <YOUR_7_CHAR_IMAGE_TAG>
    ```
-   *(Replace `<IMAGE_TAG>` with the 7-character SHA from Step 1, e.g. `./deploy-ec2.sh a1b2c3d`.)*
 
-   Watch what the script does:
-   - Verifies the EC2 IAM Role identity
-   - Logs Docker into ECR using temporary credentials
-   - Pulls `cetc-opsboard-api:<IMAGE_TAG>` and `cetc-opsboard-frontend:<IMAGE_TAG>`
-   - Starts `db`, `api`, and `frontend` via `compose.prod.yaml`
-
----
-
-## Step 5 — Verify Live Application & Database Persistence
-
-1. **Run the smoke test directly on EC2:**
+5. **Run the post-deploy smoke test on EC2:**
    ```bash
    ./smoke-test.sh http://localhost
    ```
    Confirm `ALL SMOKE TESTS PASSED!`.
 
-2. **Open the live app in your browser:**
-   - Visit `http://<EC2_PUBLIC_IP>`
-   - Confirm **API: ok**, **DB: connected**, and **version: `<IMAGE_TAG>`** appear in the top bar!
-   - Log an incident (e.g. `"Production EC2 launch verified"`).
-
-3. **Verify database persistence on EC2:**
+6. **Verify Docker two-network isolation (`frontend` CANNOT reach `db`!):**
    ```bash
-   docker compose -f compose.prod.yaml down
-   docker compose -f compose.prod.yaml up -d
+   # Should SUCCEED (api is on internal-net with db):
+   docker compose -f compose.prod.yaml exec api python -c "import socket; print('api -> db:', socket.gethostbyname('db'))"
+
+   # Should FAIL (frontend is ONLY on public-net — isolated from db!):
+   docker compose -f compose.prod.yaml exec frontend getent hosts db || echo "ISOLATED: frontend cannot resolve db!"
    ```
-   Refresh `http://<EC2_PUBLIC_IP>` — your incident is still stored safely in the `db_data` volume!
 
 ---
 
-## Step 6 — End-to-End Release Promotion & Instant Rollback Exercise
+## Step 4 — Verify ALB-Only Access & Database Persistence
 
-Experience the power of immutable tags in production:
+1. **Prove EC2 port 80 is NOT directly accessible from the internet:**
+   From your **laptop**, run:
+   ```bash
+   curl --max-time 5 http://<EC2_PUBLIC_IP>
+   ```
+   This **must time out** — proving `cetc-opsboard-app-sg` blocks direct internet traffic to port `80`!
 
-1. On your laptop, create a branch (`git checkout -b feat/v2-banner`), update the subtitle in `frontend/index.html`, open a PR, let CI pass, and merge to `main`.
-2. Wait for GitHub Actions to push the new `<NEW_TAG>` to ECR.
-3. On EC2, deploy the new release:
-   ```bash
-   cd /opt/opsboard
-   ./deploy-ec2.sh <NEW_TAG>
+2. **Check ALB Target Health:**
+   - In the AWS Console, open **EC2 -> Target Groups -> `cetc-opsboard-tg` -> Targets**.
+   - Confirm `cetc-opsboard-prod` shows **`healthy`** (proving the ALB's `/health` check succeeded via `alb-sg` -> `app-sg` -> Nginx -> Flask).
+
+3. **Open the live app via the ALB DNS name in your browser:**
+   ```text
+   http://<YOUR_ALB_DNS_NAME>
    ```
-   Refresh your browser — the new version tag and updated UI are live, and your database records are untouched.
-4. **Simulate an instant rollback** to your previous tag:
-   ```bash
-   ./deploy-ec2.sh <OLD_TAG>
-   ```
-   Refresh your browser — you rolled back in seconds without rebuilding anything!
+   Confirm **API: ok**, **DB: connected**, and **`version: <IMAGE_TAG>`** appear in the top bar.
+
+4. **Verify database persistence on EC2:**
+   - Log an incident in the UI via the ALB URL.
+   - On EC2, run:
+     ```bash
+     docker compose -f compose.prod.yaml down
+     docker compose -f compose.prod.yaml up -d
+     ```
+   - Refresh `http://<YOUR_ALB_DNS_NAME>` — your incident survived container recreation!
 
 ---
 
-## Layered Troubleshooting Playbook
-
-If something fails, diagnose **one layer at a time**:
+## Step 5 — Layered Troubleshooting Playbook
 
 | Symptom | Check in Order |
 | :--- | :--- |
-| **SSH times out** | 1. Confirm EC2 is `running` and has a Public IP. 2. Check `cetc-opsboard-sg` allows TCP `22` from your current IP (home IPs can change!). |
-| **`aws ecr get-login-password` returns `AccessDenied`** | 1. Run `aws sts get-caller-identity` — confirm `cetc-opsboard-ec2-ecr-role` is attached. 2. Check `cetc-opsboard-ecr-pull-policy` ARN region & account ID. |
-| **`docker compose pull` fails with `manifest unknown`** | Confirm `<IMAGE_TAG>` matches the exact 7-char tag in Amazon ECR and `ECR_REGISTRY` in `.env` has no trailing slash. |
-| **Browser cannot reach `http://<EC2_PUBLIC_IP>`** | 1. Run `docker compose -f compose.prod.yaml ps` on EC2. 2. Test `curl http://localhost/health` on EC2. 3. Check `cetc-opsboard-sg` allows TCP `80` from `0.0.0.0/0`. |
-| **UI shows `DB: unreachable`** | 1. Run `docker compose -f compose.prod.yaml logs api db`. 2. Confirm `POSTGRES_PASSWORD` in `.env` matches what `db` initialized with (if you changed `.env` after creating `db_data`, Postgres keeps the original password unless the volume is recreated). |
+| **SSH times out** | 1. Confirm `cetc-opsboard-app-sg` allows TCP `22` from your current IP (home IPs change!). 2. Confirm `cetc-opsboard-public-rt` routes `0.0.0.0/0` to `cetc-opsboard-igw`. |
+| **SSH says `Permission denied (publickey)`** | Check `chmod 400` on `.pem` file and confirm username is `ubuntu`. |
+| **ALB returns `503 Service Temporarily Unavailable`** | Target is unhealthy: confirm `cetc-opsboard-tg` health check path is `/health`, `cetc-opsboard-app-sg` allows TCP `80` from `cetc-opsboard-alb-sg`, and `frontend` container is `Up`. |
+| **ALB returns `502 Bad Gateway`** | Check `docker compose -f compose.prod.yaml logs frontend api` on EC2. |
+| **Browser times out on ALB DNS** | Confirm `cetc-opsboard-alb-sg` allows TCP `80` from `0.0.0.0/0` and both public subnets are associated with `cetc-opsboard-public-rt`. |
+| **`aws ecr get-login-password` AccessDenied** | Verify `cetc-opsboard-ecr-pull-policy` has the exact Region and Account ID ARNs for both ECR repos. |
 
 ---
 
-**Next:** When finished with the lab, complete [Guide 4 — Mandatory AWS Cleanup Checklist](04-cleanup-checklist.md).
+**Next:** Complete [Guide 4 — Mandatory AWS Cleanup Checklist](04-cleanup-checklist.md) immediately after verifying to stop hourly ALB charges.

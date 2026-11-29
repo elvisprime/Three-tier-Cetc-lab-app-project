@@ -1,55 +1,65 @@
-# Guide 2 — Manual AWS Console Resource Setup
+# Guide 2 — Manual AWS Console Resource Setup (A–Z)
 
-Since we have not covered Infrastructure as Code (Terraform / CloudFormation) yet, you will create every required AWS resource manually in the **AWS Management Console** using least-privilege security practices.
+Because we have not covered Infrastructure as Code (Terraform / CloudFormation) yet, you will create every required AWS resource manually in the **AWS Management Console** using industry-standard layered security.
 
-> **Important Safety Rules**
-> - Work in **one AWS Region** for the entire lab (recommended: `us-east-1`) and write it down.
+> **Important Safety & Cost Rules**
+> - Work in **one AWS Region** (e.g., `us-east-1`) for the entire lab.
 > - Tag every resource with `Project = cetc-lab`.
-> - Never use the AWS root user for daily lab work; use your IAM administrator user.
-> - Confirm you have an active **AWS Budget** alert before launching EC2.
+> - **Cost note:** An **Application Load Balancer** bills by the hour (~$0.0225/hr). Complete [Guide 4 — Cleanup Checklist](04-cleanup-checklist.md) immediately after verifying your deployment!
 
 ---
 
-## Summary of AWS Resources You Will Create
+## Complete AWS Resources You Will Create
 
 | # | AWS Service | Resource Name | Purpose |
 | :--- | :--- | :--- | :--- |
-| 1 | **Amazon ECR** | `cetc-opsboard-api` | Private container registry for Flask API images |
-| 2 | **Amazon ECR** | `cetc-opsboard-frontend` | Private container registry for Nginx frontend images |
-| 3 | **IAM Policy** | `cetc-opsboard-ecr-pull-policy` | Least-privilege read-only ECR permissions for EC2 |
-| 4 | **IAM Role** | `cetc-opsboard-ec2-ecr-role` | Instance Profile attached to EC2 (no static AWS keys on server!) |
-| 5 | **IAM User & Policy** | `cetc-opsboard-ci-pusher` | Scoped CI identity allowing GitHub Actions to push to ECR only |
-| 6 | **EC2 Security Group** | `cetc-opsboard-sg` | Firewall allowing SSH (`22`) from My IP and HTTP (`80`) from `0.0.0.0/0` |
-| 7 | **EC2 Key Pair** | `cetc-opsboard-key` | `.pem` SSH key for connecting to EC2 |
-| 8 | **Amazon EC2** | `cetc-opsboard-prod` | Ubuntu 24.04 LTS `t3.micro` running Docker Compose (pulls from ECR) |
+| 1 | **VPC** | `cetc-opsboard-vpc` (`10.0.0.0/16`) | Custom isolated virtual network |
+| 2 | **Subnets** | `cetc-opsboard-public-a` (`10.0.1.0/24`), `cetc-opsboard-public-b` (`10.0.2.0/24`) | Two AZs (required for an internet-facing ALB) |
+| 3 | **IGW & Route Table** | `cetc-opsboard-igw`, `cetc-opsboard-public-rt` | Routes `0.0.0.0/0` to Internet Gateway |
+| 4 | **Amazon ECR** | `cetc-opsboard-api`, `cetc-opsboard-frontend` | Private immutable container registries |
+| 5 | **IAM Role (EC2)** | `cetc-opsboard-ec2-ecr-role` | Least-privilege ECR pull role attached to EC2 (no static AWS keys!) |
+| 6 | **IAM User (CI)** | `cetc-opsboard-ci-pusher` | Scoped ECR-push identity for GitHub Actions |
+| 7 | **Security Groups** | `cetc-opsboard-alb-sg`, `cetc-opsboard-app-sg` | `alb-sg`: HTTP `80` from `0.0.0.0/0`; `app-sg`: HTTP `80` **only from `alb-sg`** + SSH `22` **only from `My IP`** |
+| 8 | **Key Pair & EC2** | `cetc-opsboard-key`, `cetc-opsboard-prod` | Ubuntu 24.04 `t3.micro` with User Data (`scripts/ec2-bootstrap.sh`) |
+| 9 | **Target Group & ALB** | `cetc-opsboard-tg`, `cetc-opsboard-alb` | Internet-facing Layer-7 entry point with `/health` health check |
 
 ---
 
-## Step 1 — Create Two Private Amazon ECR Repositories
+## Step 1 — Build the Custom VPC, 2 Subnets, IGW & Route Table
 
-1. Open **Amazon ECR** in the AWS Console -> click **Repositories** -> **Create repository**.
-2. Create the **API repository**:
-   - **Visibility:** Private
-   - **Repository name:** `cetc-opsboard-api`
-   - **Tag immutability:** **Enabled** *(enforces immutable image tags!)*
-   - **Tags:** Key `Project`, Value `cetc-lab`
-   - Click **Create**.
-3. Repeat to create the **Frontend repository**:
-   - **Visibility:** Private
-   - **Repository name:** `cetc-opsboard-frontend`
-   - **Tag immutability:** **Enabled**
-   - **Tags:** Key `Project`, Value `cetc-lab`
-   - Click **Create**.
-4. **Write down your ECR Registry URI** (the part before the `/`, e.g. `123456789012.dkr.ecr.us-east-1.amazonaws.com`) and your **AWS Account ID** (`123456789012`).
+1. **Create VPC:**
+   - **VPC -> Your VPCs -> Create VPC** -> **VPC only**
+   - Name: `cetc-opsboard-vpc` | IPv4 CIDR: `10.0.0.0/16` | Tag: `Project = cetc-lab` -> **Create VPC**.
+   - Select `cetc-opsboard-vpc` -> **Actions -> Edit VPC settings** -> check **Enable DNS hostnames** and **Enable DNS resolution** -> **Save**.
+
+2. **Create 2 Public Subnets in 2 Different AZs** (**VPC -> Subnets -> Create subnet**, VPC: `cetc-opsboard-vpc`, Tag: `Project = cetc-lab`):
+   - `cetc-opsboard-public-a` | AZ: **1st AZ** (e.g. `us-east-1a`) | CIDR: `10.0.1.0/24`
+   - `cetc-opsboard-public-b` | AZ: **2nd AZ** (e.g. `us-east-1b`) | CIDR: `10.0.2.0/24`
+   - Select `cetc-opsboard-public-a` -> **Actions -> Edit subnet settings** -> check **Enable auto-assign public IPv4 address** -> **Save**.
+
+3. **Create & Attach Internet Gateway (IGW):**
+   - **VPC -> Internet gateways -> Create internet gateway** -> Name: `cetc-opsboard-igw` | Tag: `Project = cetc-lab` -> **Create**.
+   - **Actions -> Attach to VPC** -> select `cetc-opsboard-vpc` -> **Attach**.
+
+4. **Create Public Route Table & Associate Both Subnets:**
+   - **VPC -> Route tables -> Create route table** -> Name: `cetc-opsboard-public-rt` | VPC: `cetc-opsboard-vpc` -> **Create**.
+   - **Routes -> Edit routes -> Add route:** Destination `0.0.0.0/0` -> Target `Internet Gateway` (`cetc-opsboard-igw`) -> **Save changes**.
+   - **Subnet associations -> Edit subnet associations:** select **`cetc-opsboard-public-a`** and **`cetc-opsboard-public-b`** -> **Save**.
 
 ---
 
-## Step 2 — Create the Least-Privilege IAM Role for EC2 (ECR Pull Only)
+## Step 2 — Create Two Private Amazon ECR Repositories
 
-Your EC2 instance should **never** store long-term AWS access keys. Instead, attach an IAM Role so `aws ecr get-login-password` receives temporary credentials automatically.
+1. **ECR -> Repositories -> Create repository**:
+   - Visibility: `Private` | Name: `cetc-opsboard-api` | Tag immutability: `Enabled` | Tag: `Project = cetc-lab` -> **Create**.
+2. Repeat for `cetc-opsboard-frontend` (`Private`, Tag immutability: `Enabled`, Tag: `Project = cetc-lab`).
+3. Record your **ECR Registry URI** (e.g., `123456789012.dkr.ecr.us-east-1.amazonaws.com`) and **12-digit Account ID**.
 
-1. Open **IAM** -> **Policies** -> **Create policy** -> switch to **JSON** tab.
-2. Paste the policy below (replace `REGION` and `ACCOUNT_ID` with your values):
+---
+
+## Step 3 — Create the IAM Role for EC2 (ECR Pull Only)
+
+1. **IAM -> Policies -> Create policy -> JSON tab** (replace `REGION` and `ACCOUNT_ID`):
    ```json
    {
      "Version": "2012-10-17",
@@ -76,22 +86,17 @@ Your EC2 instance should **never** store long-term AWS access keys. Instead, att
      ]
    }
    ```
-3. Click **Next**, name it `cetc-opsboard-ecr-pull-policy`, add tag `Project = cetc-lab`, and click **Create policy**.
-4. Now go to **IAM** -> **Roles** -> **Create role**:
-   - **Trusted entity type:** AWS service
-   - **Use case:** **EC2**
-   - Click **Next**.
-   - Search for and attach `cetc-opsboard-ecr-pull-policy`.
-   - Click **Next**, name the role `cetc-opsboard-ec2-ecr-role`, add tag `Project = cetc-lab`, and click **Create role**.
+   Name it `cetc-opsboard-ecr-pull-policy` -> **Create policy**.
+2. **IAM -> Roles -> Create role**:
+   - Trusted entity: `AWS service` -> Use case: `EC2` -> **Next**.
+   - Attach `cetc-opsboard-ecr-pull-policy` -> **Next**.
+   - Name: `cetc-opsboard-ec2-ecr-role`, tag `Project = cetc-lab` -> **Create role**.
 
 ---
 
-## Step 3 — Create Scoped CI Credentials for GitHub Actions (ECR Push Only)
+## Step 4 — Create Scoped CI Credentials for GitHub Actions (ECR Push Only)
 
-GitHub Actions needs permission to push images **only** to your two ECR repositories — nothing else in your AWS account.
-
-1. Open **IAM** -> **Policies** -> **Create policy** -> **JSON** tab.
-2. Paste this least-privilege policy (replace `REGION` and `ACCOUNT_ID`):
+1. **IAM -> Policies -> Create policy -> JSON tab** (replace `REGION` and `ACCOUNT_ID`):
    ```json
    {
      "Version": "2012-10-17",
@@ -120,69 +125,82 @@ GitHub Actions needs permission to push images **only** to your two ECR reposito
      ]
    }
    ```
-3. Name it `cetc-opsboard-ecr-push-policy`, tag `Project = cetc-lab`, and create it.
-4. Go to **IAM** -> **Users** -> **Create user**:
-   - **User name:** `cetc-opsboard-ci-pusher`
-   - Leave **Provide user access to the AWS Management Console** unchecked.
-   - Click **Next** -> **Attach policies directly** -> select `cetc-opsboard-ecr-push-policy`.
-   - Click **Next** -> **Create user**.
-5. Open `cetc-opsboard-ci-pusher` -> **Security credentials** -> **Create access key**:
-   - Select **Application running outside AWS** -> **Create access key**.
-   - Keep this tab open for Step 4 (and remember to delete this user & key during cleanup!).
-
-> **Industry Note (OIDC):** In production enterprises, teams use **GitHub OIDC Federation** (covered in CI/CD Module 7) instead of IAM user access keys so GitHub Actions assumes a short-lived IAM role with zero static keys.
+   Name it `cetc-opsboard-ecr-push-policy` -> **Create policy**.
+2. **IAM -> Users -> Create user**:
+   - Name: `cetc-opsboard-ci-pusher` (no Console access) -> **Attach policies directly** -> select `cetc-opsboard-ecr-push-policy` -> **Create user**.
+3. Open `cetc-opsboard-ci-pusher` -> **Security credentials -> Create access key** -> **Application running outside AWS** -> copy **Access key ID** and **Secret access key**.
 
 ---
 
-## Step 4 — Add GitHub Repository Secrets
+## Step 5 — Add GitHub Repository Secrets
 
-1. Open your GitHub repository -> **Settings** -> **Secrets and variables** -> **Actions** -> **New repository secret**.
-2. Add the following **3 repository secrets**:
-   - `AWS_ACCESS_KEY_ID` — Access key ID from Step 3
-   - `AWS_SECRET_ACCESS_KEY` — Secret access key from Step 3
-   - `AWS_REGION` — Your working region (e.g., `us-east-1`)
-
----
-
-## Step 5 — Create the Security Group
-
-1. Open **EC2** -> **Security Groups** -> **Create security group**.
-2. Configure:
-   - **Security group name:** `cetc-opsboard-sg`
-   - **Description:** `Allow SSH from admin IP and HTTP 80 from internet`
-   - **VPC:** Your default VPC (or your custom lab VPC's public subnet)
-3. Add **Inbound rules**:
-   - **Type:** `SSH` (TCP `22`) | **Source:** **My IP** *(never `0.0.0.0/0`!)*
-   - **Type:** `HTTP` (TCP `80`) | **Source:** **Anywhere-IPv4** (`0.0.0.0/0`)
-4. Leave **Outbound rules** at default (all outbound allowed — needed so EC2 can pull from ECR and Docker Hub).
-5. Add tag `Project = cetc-lab` and click **Create security group**.
-
-> Notice we do **NOT** open port `5000` (Flask) or port `5432` (PostgreSQL). Only Nginx on port `80` is reachable from the internet!
+In GitHub -> **Settings -> Secrets and variables -> Actions -> New repository secret**, add:
+- `AWS_ACCESS_KEY_ID`
+- `AWS_SECRET_ACCESS_KEY`
+- `AWS_REGION` (e.g., `us-east-1`)
 
 ---
 
-## Step 6 — Launch the EC2 Instance with User Data & IAM Role
+## Step 6 — Create the Least-Privilege Security Group Chain
 
-1. Open **EC2** -> **Instances** -> **Launch instances**.
-2. Configure:
-   - **Name:** `cetc-opsboard-prod`
-   - **Tags:** Add `Project = cetc-lab`
-   - **AMI:** **Ubuntu Server 24.04 LTS (HVM)** (64-bit x86)
-   - **Instance type:** `t3.micro` (or `t2.micro` if required by your account's free tier)
-   - **Key pair:** Create a new key pair named `cetc-opsboard-key` (RSA, `.pem`) and save it safely. Set permissions immediately on your laptop:
+1. **ALB Security Group (`cetc-opsboard-alb-sg`):**
+   - **EC2 -> Security Groups -> Create security group**
+   - Name: `cetc-opsboard-alb-sg` | Description: `Public HTTP access to ALB` | VPC: **`cetc-opsboard-vpc`**
+   - Inbound rule: `HTTP` (TCP `80`) | Source: `Anywhere-IPv4` (`0.0.0.0/0`)
+   - Tag: `Project = cetc-lab` -> **Create**.
+
+2. **Application Server Security Group (`cetc-opsboard-app-sg`):**
+   - **EC2 -> Security Groups -> Create security group**
+   - Name: `cetc-opsboard-app-sg` | Description: `HTTP 80 from ALB only; SSH 22 from My IP only` | VPC: **`cetc-opsboard-vpc`**
+   - Inbound rules:
+     1. `HTTP` (TCP `80`) | Source: **Custom -> select `cetc-opsboard-alb-sg`** *(security group reference — blocks direct internet access to port 80!)*
+     2. `SSH` (TCP `22`) | Source: **`My IP`** *(never `0.0.0.0/0`!)*
+   - **No port 5000! No port 5432!**
+   - Leave Outbound at default (All traffic) -> Tag: `Project = cetc-lab` -> **Create**.
+
+---
+
+## Step 7 — Launch the EC2 Instance
+
+1. **EC2 -> Instances -> Launch instances**:
+   - **Name:** `cetc-opsboard-prod` | Tag: `Project = cetc-lab`
+   - **AMI:** `Ubuntu Server 24.04 LTS (HVM)` (64-bit x86)
+   - **Instance type:** `t3.micro`
+   - **Key pair:** Click **Create new key pair** -> name it `cetc-opsboard-key` (`RSA`, `.pem`) -> download it and immediately restrict permissions on your laptop:
      ```bash
      chmod 400 ~/Downloads/cetc-opsboard-key.pem
      ```
-   - **Network settings:** Click **Edit** -> **Select existing security group** -> choose `cetc-opsboard-sg` (confirm **Auto-assign public IP** is **Enable**).
-   - **Configure storage:** `20 GiB gp3` (gives comfortable space for Docker images).
-3. Expand **Advanced details**:
-   - **IAM instance profile:** Select **`cetc-opsboard-ec2-ecr-role`**
-   - **Metadata accessible / IMDSv2:** Keep **V2 only (token required)**
-   - **User data:** Open `scripts/ec2-bootstrap.sh` from this repo, copy its entire contents, and paste it into the **User data** box.
-4. Click **Launch instance**.
-5. Wait ~2–3 minutes for the instance status checks to pass (`2/2 checks passed`) and for the User Data script to finish installing Docker and AWS CLI.
-6. Record your instance's **Public IPv4 address**.
+   - **Network settings -> Edit:**
+     - **VPC:** `cetc-opsboard-vpc`
+     - **Subnet:** `cetc-opsboard-public-a`
+     - **Auto-assign public IP:** `Enable` *(used strictly for your `My IP` SSH access; HTTP port 80 is blocked from the internet by `cetc-opsboard-app-sg`!)*
+     - **Firewall:** Select existing security group -> **`cetc-opsboard-app-sg`**
+   - **Storage:** `20 GiB gp3`
+   - **Advanced details:**
+     - **IAM instance profile:** **`cetc-opsboard-ec2-ecr-role`**
+     - **IMDSv2:** `V2 only (token required)`
+     - **User data:** Paste the entire contents of `scripts/ec2-bootstrap.sh`
+2. Click **Launch instance**, wait ~2 minutes for status checks (`2/2 checks passed`), and note the instance's **Public IPv4 address** (for SSH/`scp`).
 
 ---
 
-**Next:** Proceed to [Guide 3 — Production Deployment on EC2 (Pull from ECR)](03-ec2-deploy-and-verify.md).
+## Step 8 — Create Target Group & Application Load Balancer (ALB)
+
+1. **Create Target Group:**
+   - **EC2 -> Load Balancing -> Target Groups -> Create target group**
+   - Target type: `Instances` | Name: `cetc-opsboard-tg` | Protocol / Port: `HTTP` / `80` | VPC: `cetc-opsboard-vpc`
+   - **Health checks -> Health check path:** **`/health`**
+   - Click **Next** -> select `cetc-opsboard-prod` -> click **Include as pending below** (Port `80`) -> **Create target group**.
+
+2. **Create Application Load Balancer:**
+   - **EC2 -> Load Balancing -> Load Balancers -> Create load balancer -> Application Load Balancer**
+   - Name: `cetc-opsboard-alb` | Scheme: `Internet-facing` | IP address type: `IPv4`
+   - **Network mapping:** VPC `cetc-opsboard-vpc` -> select **both AZs** (`cetc-opsboard-public-a` and `cetc-opsboard-public-b`)
+   - **Security groups:** remove default SG, select **`cetc-opsboard-alb-sg`**
+   - **Listeners and routing:** Protocol `HTTP`, Port `80` -> Forward to **`cetc-opsboard-tg`**
+   - Tag: `Project = cetc-lab` -> **Create load balancer**.
+3. Wait ~2 minutes for the ALB state to become **Active**, and copy its **DNS name** (e.g., `cetc-opsboard-alb-123456789.us-east-1.elb.amazonaws.com`).
+
+---
+
+**Next:** Proceed to [Guide 3 — Production Deployment on EC2 (SSH, ECR & ALB)](03-ec2-deploy-and-verify.md).

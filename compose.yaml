@@ -1,4 +1,7 @@
 # Local development stack — builds images directly from ./backend and ./frontend
+# Two-network isolation:
+#   - public-net:   frontend (Nginx) <-> api (Flask)
+#   - internal-net: api (Flask) <-> db (PostgreSQL) ONLY (internal: true, no external routing)
 services:
   db:
     image: postgres:16-alpine
@@ -14,7 +17,7 @@ services:
       timeout: 3s
       retries: 10
     networks:
-      - app-network
+      - internal-net
 
   api:
     build:
@@ -31,7 +34,8 @@ services:
       db:
         condition: service_healthy
     networks:
-      - app-network
+      - public-net
+      - internal-net
 
   frontend:
     build:
@@ -41,11 +45,14 @@ services:
     depends_on:
       - api
     networks:
-      - app-network
+      - public-net
 
 volumes:
   db_data:
 
 networks:
-  app-network:
+  public-net:
     driver: bridge
+  internal-net:
+    driver: bridge
+    internal: true
