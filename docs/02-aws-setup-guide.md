@@ -1,4 +1,4 @@
-# Guide 2 — Manual AWS Console Resource Setup (A–Z)
+# Guide 2 - Manual AWS Console Resource Setup (A–Z)
 
 Because we have not covered Infrastructure as Code (Terraform / CloudFormation) yet, you will create every required AWS resource manually in the **AWS Management Console** using industry-standard layered security.
 
@@ -25,7 +25,7 @@ Because we have not covered Infrastructure as Code (Terraform / CloudFormation) 
 
 ---
 
-## Step 1 — Build the Custom VPC, 2 Subnets, IGW & Route Table
+## Step 1 - Build the Custom VPC, 2 Subnets, IGW & Route Table
 
 1. **Create VPC:**
    - **VPC -> Your VPCs -> Create VPC** -> **VPC only**
@@ -48,7 +48,7 @@ Because we have not covered Infrastructure as Code (Terraform / CloudFormation) 
 
 ---
 
-## Step 2 — Create Two Private Amazon ECR Repositories
+## Step 2 - Create Two Private Amazon ECR Repositories
 
 1. **ECR -> Repositories -> Create repository**:
    - Visibility: `Private` | Name: `cetc-opsboard-api` | Tag immutability: `Enabled` | Tag: `Project = cetc-lab` -> **Create**.
@@ -57,7 +57,7 @@ Because we have not covered Infrastructure as Code (Terraform / CloudFormation) 
 
 ---
 
-## Step 3 — Create the IAM Role for EC2 (ECR Pull Only)
+## Step 3 - Create the IAM Role for EC2 (ECR Pull Only)
 
 1. **IAM -> Policies -> Create policy -> JSON tab** (replace `REGION` and `ACCOUNT_ID`):
    ```json
@@ -94,7 +94,7 @@ Because we have not covered Infrastructure as Code (Terraform / CloudFormation) 
 
 ---
 
-## Step 4 — Create Scoped CI Credentials for GitHub Actions (ECR Push Only)
+## Step 4 - Create Scoped CI Credentials for GitHub Actions (ECR Push Only)
 
 1. **IAM -> Policies -> Create policy -> JSON tab** (replace `REGION` and `ACCOUNT_ID`):
    ```json
@@ -132,7 +132,7 @@ Because we have not covered Infrastructure as Code (Terraform / CloudFormation) 
 
 ---
 
-## Step 5 — Add GitHub Repository Secrets
+## Step 5 - Add GitHub Repository Secrets
 
 In GitHub -> **Settings -> Secrets and variables -> Actions -> New repository secret**, add:
 - `AWS_ACCESS_KEY_ID`
@@ -141,7 +141,7 @@ In GitHub -> **Settings -> Secrets and variables -> Actions -> New repository se
 
 ---
 
-## Step 6 — Create the Least-Privilege Security Group Chain
+## Step 6 - Create the Least-Privilege Security Group Chain
 
 1. **ALB Security Group (`cetc-opsboard-alb-sg`):**
    - **EC2 -> Security Groups -> Create security group**
@@ -160,7 +160,7 @@ In GitHub -> **Settings -> Secrets and variables -> Actions -> New repository se
 
 ---
 
-## Step 7 — Launch the EC2 Instance
+## Step 7 - Launch the EC2 Instance
 
 1. **EC2 -> Instances -> Launch instances**:
    - **Name:** `cetc-opsboard-prod` | Tag: `Project = cetc-lab`
@@ -184,7 +184,7 @@ In GitHub -> **Settings -> Secrets and variables -> Actions -> New repository se
 
 ---
 
-## Step 8 — Create Target Group & Application Load Balancer (ALB)
+## Step 8 - Create Target Group & Application Load Balancer (ALB)
 
 1. **Create Target Group:**
    - **EC2 -> Load Balancing -> Target Groups -> Create target group**
