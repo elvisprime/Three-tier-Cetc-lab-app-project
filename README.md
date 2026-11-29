@@ -1,4 +1,4 @@
-# CETC OpsBoard — DevOps Zero to Hero Fullstack Capstone
+# CETC OpsBoard - DevOps Zero to Hero Fullstack Capstone
 
 A hands-on, industry-standard fullstack DevOps project for the **Cutting Edge Technologies Consulting (CETC) DevOps Zero to Hero Programme**.
 
@@ -34,16 +34,16 @@ A hands-on, industry-standard fullstack DevOps project for the **Cutting Edge Te
 
 ## End-to-End Architecture
 
-- **CI/CD Pipeline (`.github/workflows/ci.yml`) — "Build Once, Promote Many":**
+- **CI/CD Pipeline (`.github/workflows/ci.yml`) - "Build Once, Promote Many":**
   1. **Pull Request Quality Gate:** Runs `pytest`, validates `compose.yaml`, and verifies both Dockerfiles build cleanly (never pushes or deploys on unmerged PRs).
   2. **Build Once & Push to ECR (on `main`):** Builds immutable images tagged with the 7-character Git commit SHA (`<sha>`) and pushes them to private **Amazon ECR** repositories (`cetc-opsboard-api`, `cetc-opsboard-frontend`, Tag Immutability enabled).
-  3. **Automated Deploy & Verify on EC2 (on `main`):** Deploys automatically via **AWS Systems Manager (SSM)** — sends `compose.prod.yaml` and `.env` to `/opt/opsboard`, logs EC2 into ECR via the **EC2 IAM Role**, pulls the exact `<sha>` images, runs `docker compose -f compose.prod.yaml up -d`, and executes `smoke-test.sh`. **Zero manual `scp`, zero manual deploy commands, zero source code on EC2.**
+  3. **Automated Deploy & Verify on EC2 (on `main`):** Deploys automatically via **AWS Systems Manager (SSM)** - sends `compose.prod.yaml` and `.env` to `/opt/opsboard`, logs EC2 into ECR via the **EC2 IAM Role**, pulls the exact `<sha>` images, runs `docker compose -f compose.prod.yaml up -d`, and executes `smoke-test.sh`. **Zero manual `scp`, zero manual deploy commands, zero source code on EC2.**
 - **AWS Network & Security (Custom VPC `10.0.0.0/16` across 2 AZs):**
   - **ALB (`cetc-opsboard-alb`)** in Public Subnets A & B (`cetc-opsboard-alb-sg`: `HTTP 80` from `0.0.0.0/0`).
   - **EC2 (`cetc-opsboard-prod`)** with `cetc-opsboard-app-sg`: `HTTP 80` **only from `cetc-opsboard-alb-sg`** (no direct internet HTTP access!) + `SSH 22` **only from `My IP`**.
 - **Docker Compose Dual-Network Isolation:**
   - `public-net`: connects `frontend` (Nginx) <-> `api` (Flask).
-  - `internal-net` (`internal: true`): connects `api` (Flask) <-> `db` (PostgreSQL) **only** — `frontend` has zero network path to `db`.
+  - `internal-net` (`internal: true`): connects `api` (Flask) <-> `db` (PostgreSQL) **only** - `frontend` has zero network path to `db`.
 
 ```text
 CODE & CI/CD:
