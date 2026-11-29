@@ -92,6 +92,8 @@ Everything you need to provision manually in the **AWS Management Console** (bef
          "Effect": "Allow",
          "Action": [
            "ecr:BatchCheckLayerAvailability",
+           "ecr:BatchGetImage",
+           "ecr:GetDownloadUrlForLayer",
            "ecr:CompleteLayerUpload",
            "ecr:InitiateLayerUpload",
            "ecr:PutImage",
