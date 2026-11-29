@@ -152,7 +152,7 @@ Everything you need to provision manually in the **AWS Management Console** (bef
    - **IAM instance profile:** **`cetc-opsboard-ec2-ecr-role`**
    - **Metadata version:** `V2 only (token required)`
    - **User data:** paste the entire contents of `scripts/ec2-bootstrap.sh`.
-7. Click **Launch instance**, wait ~2–3 minutes for `2/2 checks passed`, and copy the **Instance ID** (e.g., `i-0abc123def456789`) and **Public IPv4 address**.
+7. Click **Launch instance**, wait ~2-3 minutes for `2/2 checks passed`, and copy the **Instance ID** (e.g., `i-0abc123def456789`) and **Public IPv4 address**.
 
 ---
 
@@ -174,11 +174,11 @@ Everything you need to provision manually in the **AWS Management Console** (bef
 ## Step 8 - Add 5 GitHub Secrets & Watch Full Automated Deployment
 
 1. In your GitHub repo -> **Settings -> Secrets and variables -> Actions -> New repository secret**, add:
-   - `AWS_ACCESS_KEY_ID` — from Step 4
-   - `AWS_SECRET_ACCESS_KEY` — from Step 4
-   - `AWS_REGION` — e.g. `us-east-1`
-   - `EC2_INSTANCE_ID` — from Step 6 (e.g. `i-0abc123def456789`)
-   - `POSTGRES_PASSWORD` — any strong password (e.g. `OpsBoardProd2026!`)
+   - `AWS_ACCESS_KEY_ID` - from Step 4
+   - `AWS_SECRET_ACCESS_KEY` - from Step 4
+   - `AWS_REGION` - e.g. `us-east-1`
+   - `EC2_INSTANCE_ID` - from Step 6 (e.g. `i-0abc123def456789`)
+   - `POSTGRES_PASSWORD` - any strong password (e.g. `OpsBoardProd2026!`)
 2. Open the **Actions** tab -> click the latest **CETC OpsBoard CI/CD** run -> click **Re-run all jobs** (or push a commit to `main`).
 3. Watch all 3 stages run automatically:
    - **1. Test & Validate Containers** (`pytest` + Compose + Dockerfiles)
