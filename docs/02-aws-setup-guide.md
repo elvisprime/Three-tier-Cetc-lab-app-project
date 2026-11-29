@@ -5,7 +5,7 @@ Because we have not covered Infrastructure as Code (Terraform / CloudFormation) 
 > **Important Safety & Cost Rules**
 > - Work in **one AWS Region** (e.g., `us-east-1`) for the entire lab.
 > - Tag every resource with `Project = cetc-lab`.
-> - **Cost note:** An **Application Load Balancer** bills by the hour (~$0.0225/hr). Complete [Guide 4 — Cleanup Checklist](04-cleanup-checklist.md) immediately after verifying your deployment!
+> - **Cost note:** An **Application Load Balancer** bills by the hour (~$0.0225/hr). Complete [Guide 4 - Cleanup Checklist](04-cleanup-checklist.md) immediately after verifying your deployment!
 
 ---
 
