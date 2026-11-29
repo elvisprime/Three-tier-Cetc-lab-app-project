@@ -109,10 +109,13 @@ jobs:
           AWS_REGION: ${{ secrets.AWS_REGION }}
           EC2_INSTANCE_ID: ${{ secrets.EC2_INSTANCE_ID }}
           POSTGRES_PASSWORD: ${{ secrets.POSTGRES_PASSWORD }}
-          ECR_REGISTRY: ${{ needs.build-and-push-ecr.outputs.ecr_registry }}
           IMAGE_TAG: ${{ needs.build-and-push-ecr.outputs.image_tag }}
         run: |
           set -euo pipefail
+
+          ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
+          ECR_REGISTRY="${ACCOUNT_ID}.dkr.ecr.${AWS_REGION}.amazonaws.com"
+          echo "ECR_REGISTRY=${ECR_REGISTRY}" >> "$GITHUB_ENV"
 
           COMPOSE_B64=$(base64 -w0 compose.prod.yaml)
           SMOKE_B64=$(base64 -w0 scripts/smoke-test.sh)
@@ -210,8 +213,8 @@ jobs:
             echo ""
             echo "- **Git Commit SHA:** \`${{ github.sha }}\`"
             echo "- **Immutable Image Tag:** \`${{ needs.build-and-push-ecr.outputs.image_tag }}\`"
-            echo "- **API Image:** \`${{ needs.build-and-push-ecr.outputs.ecr_registry }}/cetc-opsboard-api:${{ needs.build-and-push-ecr.outputs.image_tag }}\`"
-            echo "- **Frontend Image:** \`${{ needs.build-and-push-ecr.outputs.ecr_registry }}/cetc-opsboard-frontend:${{ needs.build-and-push-ecr.outputs.image_tag }}\`"
+            echo "- **API Image:** \`${ECR_REGISTRY}/cetc-opsboard-api:${{ needs.build-and-push-ecr.outputs.image_tag }}\`"
+            echo "- **Frontend Image:** \`${ECR_REGISTRY}/cetc-opsboard-frontend:${{ needs.build-and-push-ecr.outputs.image_tag }}\`"
             echo "- **Target EC2 Instance:** \`${{ secrets.EC2_INSTANCE_ID }}\`"
             echo "- **Live Smoke Tests:** Passed (\`/health\`, \`/db-health\`, CRUD)"
           } >> "$GITHUB_STEP_SUMMARY"
