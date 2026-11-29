@@ -138,7 +138,9 @@ jobs:
           ECR_REGISTRY=${ECR_REGISTRY}
           ECR_API_REPO=cetc-opsboard-api
           ECR_FRONTEND_REPO=cetc-opsboard-frontend
+          IMAGE_TAG=${IMAGE_TAG}
           ENVEOF
+          chown -R ubuntu:ubuntu /opt/opsboard
           chmod 600 .env
 
           # Authenticate Docker to ECR using the EC2 IAM Role (zero static keys on EC2)
