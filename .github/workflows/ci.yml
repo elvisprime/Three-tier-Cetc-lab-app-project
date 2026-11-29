@@ -76,12 +76,12 @@ jobs:
           SHORT_TAG="${IMAGE_TAG:0:7}"
           echo "image_tag=${SHORT_TAG}" >> "$GITHUB_OUTPUT"
 
-          docker build \
+          docker build --provenance=false \
             --build-arg APP_VERSION="${SHORT_TAG}" \
             -t "${ECR_REGISTRY}/${ECR_API_REPO}:${SHORT_TAG}" \
             ./backend
 
-          docker build \
+          docker build --provenance=false \
             -t "${ECR_REGISTRY}/${ECR_FRONTEND_REPO}:${SHORT_TAG}" \
             ./frontend
 
