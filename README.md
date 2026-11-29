@@ -1,4 +1,4 @@
-# CETC OpsBoard — DevOps Zero to Hero Fullstack Capstone
+# CETC OpsBoard - DevOps Zero to Hero Fullstack Capstone
 
 A hands-on, fully automated fullstack DevOps capstone for the **Cutting Edge Technologies Consulting (CETC) DevOps Zero to Hero Programme**.
 
