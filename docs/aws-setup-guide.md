@@ -195,9 +195,9 @@ Everything you need to provision manually in the **AWS Management Console** (bef
    ```bash
    curl --max-time 5 http://<EC2_PUBLIC_IP>   # MUST time out!
    ```
-4. **Optional — SSH from your IP to inspect Docker dual-network isolation & persistence:**
+4. **Optional — SSH from your IP to inspect containers, dual-network isolation & persistence** *(see [README.md](../README.md#ec2-server-verification--ssh-testing-playbook) for the full 9-point SSH testing playbook)*:
    ```bash
-   ssh -i ~/Downloads/cetc-opsboard-key.pem ubuntu@<EC2_PUBLIC_IP>
+   ssh -o IdentitiesOnly=yes -i ~/Downloads/cetc-opsboard-key.pem ubuntu@<EC2_PUBLIC_IP>
    cd /opt/opsboard
    docker compose -f compose.prod.yaml ps
    docker compose -f compose.prod.yaml exec frontend getent hosts db || echo "ISOLATED: frontend cannot reach db!"
