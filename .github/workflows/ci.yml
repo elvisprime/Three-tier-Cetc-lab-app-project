@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   test-and-validate:
-    name: Test & Validate Containers
+    name: 1. Test & Validate Containers
     runs-on: ubuntu-latest
     steps:
       - name: Checkout source code
@@ -43,10 +43,13 @@ jobs:
           docker build -t cetc-opsboard-frontend:pr-check ./frontend
 
   build-and-push-ecr:
-    name: Build Once & Push to Amazon ECR
+    name: 2. Build Once & Push to Amazon ECR
     needs: test-and-validate
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    outputs:
+      image_tag: ${{ steps.build-push.outputs.image_tag }}
+      ecr_registry: ${{ steps.login-ecr.outputs.registry }}
     steps:
       - name: Checkout source code
         uses: actions/checkout@v4
@@ -63,6 +66,7 @@ jobs:
         uses: aws-actions/amazon-ecr-login@v2
 
       - name: Build and push immutable images tagged with Git commit SHA
+        id: build-push
         env:
           ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
           ECR_API_REPO: cetc-opsboard-api
@@ -70,7 +74,7 @@ jobs:
           IMAGE_TAG: ${{ github.sha }}
         run: |
           SHORT_TAG="${IMAGE_TAG:0:7}"
-          echo "SHORT_TAG=${SHORT_TAG}" >> "$GITHUB_ENV"
+          echo "image_tag=${SHORT_TAG}" >> "$GITHUB_OUTPUT"
 
           docker build \
             --build-arg APP_VERSION="${SHORT_TAG}" \
@@ -84,18 +88,130 @@ jobs:
           docker push "${ECR_REGISTRY}/${ECR_API_REPO}:${SHORT_TAG}"
           docker push "${ECR_REGISTRY}/${ECR_FRONTEND_REPO}:${SHORT_TAG}"
 
+  deploy-to-ec2:
+    name: 3. Automated Deploy & Verify on EC2 (SSM)
+    needs: build-and-push-ecr
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout source code
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ secrets.AWS_REGION }}
+
+      - name: Deploy immutable ECR images to EC2 & run smoke tests
+        env:
+          AWS_REGION: ${{ secrets.AWS_REGION }}
+          EC2_INSTANCE_ID: ${{ secrets.EC2_INSTANCE_ID }}
+          POSTGRES_PASSWORD: ${{ secrets.POSTGRES_PASSWORD }}
+          ECR_REGISTRY: ${{ needs.build-and-push-ecr.outputs.ecr_registry }}
+          IMAGE_TAG: ${{ needs.build-and-push-ecr.outputs.image_tag }}
+        run: |
+          set -euo pipefail
+
+          COMPOSE_B64=$(base64 -w0 compose.prod.yaml)
+          SMOKE_B64=$(base64 -w0 scripts/smoke-test.sh)
+
+          # Build the remote deployment script executed on EC2 via AWS SSM
+          cat <<EOF > /tmp/remote-deploy.sh
+          set -euo pipefail
+          mkdir -p /opt/opsboard
+          cd /opt/opsboard
+
+          echo '${COMPOSE_B64}' | base64 -d > compose.prod.yaml
+          echo '${SMOKE_B64}' | base64 -d > smoke-test.sh
+          chmod +x smoke-test.sh
+
+          cat <<ENVEOF > .env
+          POSTGRES_DB=opsboard
+          POSTGRES_USER=opsuser
+          POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
+          AWS_REGION=${AWS_REGION}
+          ECR_REGISTRY=${ECR_REGISTRY}
+          ECR_API_REPO=cetc-opsboard-api
+          ECR_FRONTEND_REPO=cetc-opsboard-frontend
+          ENVEOF
+          chmod 600 .env
+
+          # Authenticate Docker to ECR using the EC2 IAM Role (zero static keys on EC2)
+          aws ecr get-login-password --region "${AWS_REGION}" | docker login --username AWS --password-stdin "${ECR_REGISTRY}"
+
+          export IMAGE_TAG="${IMAGE_TAG}"
+          docker compose -f compose.prod.yaml pull
+          docker compose -f compose.prod.yaml up -d --remove-orphans
+
+          # Wait briefly for containers and run automated smoke tests
+          sleep 8
+          docker compose -f compose.prod.yaml ps
+          ./smoke-test.sh http://localhost
+          EOF
+
+          PARAMS_JSON=$(python3 -c '
+          import json
+          with open("/tmp/remote-deploy.sh") as f:
+              script = f.read()
+          print(json.dumps({"commands": [script]}))
+          ')
+
+          COMMAND_ID=$(aws ssm send-command \
+            --instance-ids "${EC2_INSTANCE_ID}" \
+            --document-name "AWS-RunShellScript" \
+            --comment "Deploy CETC OpsBoard ${IMAGE_TAG}" \
+            --parameters "${PARAMS_JSON}" \
+            --region "${AWS_REGION}" \
+            --query "Command.CommandId" \
+            --output text)
+
+          echo "SSM Command ID: ${COMMAND_ID}"
+
+          # Poll until SSM command completes
+          for i in $(seq 1 40); do
+            STATUS=$(aws ssm get-command-invocation \
+              --command-id "${COMMAND_ID}" \
+              --instance-id "${EC2_INSTANCE_ID}" \
+              --region "${AWS_REGION}" \
+              --query "Status" \
+              --output text 2>/dev/null || echo "Pending")
+            echo "Attempt ${i}: SSM Status = ${STATUS}"
+            if [ "${STATUS}" = "Success" ] || [ "${STATUS}" = "Failed" ] || [ "${STATUS}" = "TimedOut" ] || [ "${STATUS}" = "Cancelled" ]; then
+              break
+            fi
+            sleep 5
+          done
+
+          echo "=== EC2 Deployment Output ==="
+          aws ssm get-command-invocation \
+            --command-id "${COMMAND_ID}" \
+            --instance-id "${EC2_INSTANCE_ID}" \
+            --region "${AWS_REGION}" \
+            --query "StandardOutputContent" \
+            --output text
+
+          if [ "${STATUS}" != "Success" ]; then
+            echo "=== EC2 Deployment Errors ==="
+            aws ssm get-command-invocation \
+              --command-id "${COMMAND_ID}" \
+              --instance-id "${EC2_INSTANCE_ID}" \
+              --region "${AWS_REGION}" \
+              --query "StandardErrorContent" \
+              --output text
+            exit 1
+          fi
+
       - name: Write deployment traceability summary
         run: |
           {
-            echo "### Build & ECR Publish Summary"
+            echo "### Automated Deployment Summary"
             echo ""
             echo "- **Git Commit SHA:** \`${{ github.sha }}\`"
-            echo "- **Immutable Image Tag:** \`${SHORT_TAG}\`"
-            echo "- **API Image:** \`${{ steps.login-ecr.outputs.registry }}/cetc-opsboard-api:${SHORT_TAG}\`"
-            echo "- **Frontend Image:** \`${{ steps.login-ecr.outputs.registry }}/cetc-opsboard-frontend:${SHORT_TAG}\`"
-            echo ""
-            echo "#### Deploy this exact release on your EC2 instance:"
-            echo "\`\`\`bash"
-            echo "cd /opt/opsboard && ./deploy-ec2.sh ${SHORT_TAG}"
-            echo "\`\`\`"
+            echo "- **Immutable Image Tag:** \`${{ needs.build-and-push-ecr.outputs.image_tag }}\`"
+            echo "- **API Image:** \`${{ needs.build-and-push-ecr.outputs.ecr_registry }}/cetc-opsboard-api:${{ needs.build-and-push-ecr.outputs.image_tag }}\`"
+            echo "- **Frontend Image:** \`${{ needs.build-and-push-ecr.outputs.ecr_registry }}/cetc-opsboard-frontend:${{ needs.build-and-push-ecr.outputs.image_tag }}\`"
+            echo "- **Target EC2 Instance:** \`${{ secrets.EC2_INSTANCE_ID }}\`"
+            echo "- **Live Smoke Tests:** Passed (\`/health\`, \`/db-health\`, CRUD)"
           } >> "$GITHUB_STEP_SUMMARY"
